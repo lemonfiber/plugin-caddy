@@ -1,8 +1,36 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use lemonfiber_adapter_kit::endpoint::Endpoint;
+use lemonfiber_ports::http::{Http, Request, Response, Unreachable};
 use lemonfiber_ports::service::{Applied, Failure, Proxying, Route, Routing, Tls};
 
-use super::{config, Caddy, CONFIGURATION, TABLE};
+use super::{config, Caddy, CONFIGURATION, SERVICE, TABLE};
+use crate::adapter::SERVING;
+
+/// Caddy's plain HTTP, redirecting its front where it answers and reached by nothing where
+/// it does not.
+struct Plain(bool);
+
+#[async_trait::async_trait]
+impl Http for Plain {
+    async fn send(&self, request: &Request) -> Result<Response, Unreachable> {
+        if self.0 && request.url == format!("{SERVING}/") {
+            Ok(Response {
+                status: 308,
+                headers: Vec::new(),
+                body: String::new(),
+            })
+        } else {
+            Err(Unreachable::once(&request.url, "connection refused"))
+        }
+    }
+}
+
+/// Where Caddy serves plain HTTP, answering where `answers`.
+pub(crate) fn serving(answers: bool) -> Endpoint {
+    Endpoint::new(Arc::new(Plain(answers)), SERVING, SERVICE)
+}
 
 /// A configuration directory of its own, removed when dropped.
 struct Directory(PathBuf);
@@ -38,7 +66,15 @@ fn table() -> Routing {
 }
 
 fn caddy(directory: &Path) -> Caddy {
-    Caddy::at(directory)
+    Caddy::at(directory, serving(true))
+}
+
+#[tokio::test]
+async fn it_answers_only_while_its_directory_is_there_and_caddy_answers_plain_http() {
+    let directory = Directory::new("answering");
+
+    assert!(caddy(&directory.0).answers().await);
+    assert!(!Caddy::at(&directory.0, serving(false)).answers().await);
 }
 
 #[tokio::test]

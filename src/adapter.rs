@@ -12,6 +12,9 @@ use crate::caddy::Caddy;
 /// adapter shares and Caddy only reads.
 pub const ADDRESS: &str = "/caddy";
 
+/// Where Caddy answers plain HTTP, by its service id and the port it listens on.
+pub const SERVING: &str = "http://caddy:8080";
+
 /// The upstream this adapter fronts, as its project names itself.
 pub const UPSTREAM: &str = "Caddy";
 
@@ -34,7 +37,7 @@ pub fn about() -> About {
 }
 
 /// The contract, served from `caddy` under `key`, ready while Caddy's configuration
-/// directory is there to write.
+/// directory is there to write and Caddy answers.
 #[must_use]
 pub fn kit(key: String, caddy: Arc<Caddy>) -> Kit {
     let asked = Arc::clone(&caddy);

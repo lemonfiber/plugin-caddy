@@ -10,14 +10,16 @@ pub mod config;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
+use lemonfiber_adapter_kit::endpoint::Endpoint;
 use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
+use lemonfiber_ports::http::{Method, Request};
 use lemonfiber_ports::service::{Applied, Failure, Proxying, Routing, Tls};
 use serde_json::Value;
 
 use self::config::Refused;
 
 /// What a failure names Caddy as.
-const SERVICE: &str = "Caddy";
+pub const SERVICE: &str = "Caddy";
 
 /// The file Caddy reads its configuration from, in its configuration directory.
 pub const CONFIGURATION: &str = "caddy.json";
@@ -29,25 +31,29 @@ const MODE: u32 = 0o644;
 pub const TABLE: &str = "routing.json";
 
 /// One Caddy, told what to serve through its configuration directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caddy {
     directory: PathBuf,
+    serving: Endpoint,
 }
 
 impl Caddy {
-    /// The Caddy whose configuration directory is shared at `directory`.
+    /// The Caddy whose configuration directory is shared at `directory`, serving plain
+    /// HTTP at `serving`.
     #[must_use]
-    pub fn at(directory: &Path) -> Self {
+    pub fn at(directory: &Path, serving: Endpoint) -> Self {
         Self {
             directory: directory.to_path_buf(),
+            serving,
         }
     }
 
-    /// Whether Caddy's configuration directory is there to write.
+    /// Whether Caddy's configuration directory is there to write and Caddy answers plain
+    /// HTTP, whatever it answers.
     pub async fn answers(&self) -> bool {
-        tokio::fs::metadata(&self.directory)
+        let held = tokio::fs::metadata(&self.directory)
             .await
-            .is_ok_and(|held| held.is_dir())
+            .is_ok_and(|held| held.is_dir());
+        held && self.serving.send(&front(&self.serving)).await.is_ok()
     }
 
     /// What `file` holds, or none where it is not there.
@@ -84,6 +90,18 @@ impl Caddy {
             .await?
             .ok_or_else(|| refused("its configuration is not there"))?;
         serde_json::from_slice(&bytes).map_err(|_| refused("its configuration could not be read"))
+    }
+}
+
+/// A plain `GET` of the front of what `serving` reaches.
+fn front(serving: &Endpoint) -> Request {
+    Request {
+        method: Method::Get,
+        url: serving.url("/"),
+        headers: Vec::new(),
+        body: None,
+        pinned: None,
+        deadline: None,
     }
 }
 
@@ -161,4 +179,4 @@ fn unshared(why: Unshared) -> Failure {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
