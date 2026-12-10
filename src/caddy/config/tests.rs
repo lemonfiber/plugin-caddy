@@ -8,6 +8,14 @@ fn route(name: &str, host: &str, port: u16) -> Route {
         name: name.to_owned(),
         host: host.to_owned(),
         port,
+        lan: None,
+    }
+}
+
+fn answered_on(lan: u16, route: Route) -> Route {
+    Route {
+        lan: Some(lan),
+        ..route
     }
 }
 
@@ -279,4 +287,82 @@ fn whatever_is_accepted_holds_no_character_a_directive_or_placeholder_needs() {
         }
     }
     assert!(accepted > 0);
+}
+
+#[test]
+fn a_route_answered_on_a_port_is_a_plain_http_server_of_its_own_forwarding_everything() {
+    let routing = Routing {
+        tls: Tls::Automatic,
+        routes: vec![
+            route("watch.home.example", "door", 8096),
+            answered_on(5055, route("requests.home.example", "seerr", 5055)),
+        ],
+    };
+    let config = rendered(&routing).unwrap_or_default();
+
+    assert_eq!(
+        config.pointer("/apps/http/servers/lemonfiber-lan-5055"),
+        Some(&json!({
+            "listen": [":5055"],
+            "automatic_https": { "disable": true },
+            "routes": [{
+                "handle": [{
+                    "handler": "reverse_proxy",
+                    "upstreams": [{ "dial": "seerr:5055" }],
+                }],
+                "terminal": true,
+            }],
+        }))
+    );
+    assert_eq!(
+        config.pointer("/apps/http/servers/lemonfiber/routes/1/match/0/host"),
+        Some(&json!(["requests.home.example"]))
+    );
+    assert_eq!(
+        config
+            .pointer("/apps/http/servers")
+            .and_then(serde_json::Value::as_object)
+            .map(serde_json::Map::len),
+        Some(2)
+    );
+}
+
+#[test]
+fn a_table_answering_no_route_on_a_port_has_the_one_server() {
+    let config = rendered(&table(Tls::Automatic)).unwrap_or_default();
+
+    assert_eq!(
+        config
+            .pointer("/apps/http/servers")
+            .and_then(serde_json::Value::as_object)
+            .map(|servers| servers.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["lemonfiber".to_owned()])
+    );
+}
+
+#[test]
+fn a_port_two_routes_or_caddys_own_names_answer_on_is_refused() {
+    for (first, second) in [(5055, 5055), (5055, 8080), (5055, 8443)] {
+        let routing = Routing {
+            tls: Tls::Automatic,
+            routes: vec![
+                answered_on(first, route("requests.home.example", "seerr", 5055)),
+                answered_on(second, route("watch.home.example", "door", 8096)),
+            ],
+        };
+        assert_eq!(rendered(&routing), Err(Refused::Shared(second)));
+    }
+}
+
+#[test]
+fn a_route_answered_on_port_zero_is_refused() {
+    let routing = Routing {
+        tls: Tls::Automatic,
+        routes: vec![answered_on(
+            0,
+            route("requests.home.example", "seerr", 5055),
+        )],
+    };
+
+    assert_eq!(rendered(&routing), Err(Refused::Unported(0)));
 }

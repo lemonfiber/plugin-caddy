@@ -61,6 +61,7 @@ fn table() -> Routing {
             name: "watch.home.example".to_owned(),
             host: "door".to_owned(),
             port: 8096,
+            lan: None,
         }],
     }
 }
@@ -150,6 +151,7 @@ async fn a_route_carrying_a_directive_is_refused_before_anything_is_written() {
         name: "a}\n:80 {\n\tfile_server".to_owned(),
         host: "door".to_owned(),
         port: 8096,
+        lan: None,
     }];
 
     assert!(matches!(
@@ -238,6 +240,7 @@ async fn every_refusal_of_a_table_says_what_it_refused() {
         name: name.to_owned(),
         host: host.to_owned(),
         port,
+        lan: None,
     };
     let mut twice = table();
     twice.routes.push(route("WATCH.home.example", "door", 8097));
@@ -245,6 +248,11 @@ async fn every_refusal_of_a_table_says_what_it_refused() {
     unhosted.routes = vec![route("watch.home.example", "door\n", 8096)];
     let mut unported = table();
     unported.routes = vec![route("watch.home.example", "door", 0)];
+    let mut shared = table();
+    shared.routes = vec![Route {
+        lan: Some(8443),
+        ..route("watch.home.example", "door", 8096)
+    }];
     let mut outside = table();
     outside.tls = Tls::Files {
         certificate: "../../etc/shadow".to_owned(),
@@ -255,6 +263,10 @@ async fn every_refusal_of_a_table_says_what_it_refused() {
         (twice, "the name of two routes"),
         (unhosted, "not a DNS name or an IPv4 address"),
         (unported, "not a port a service answers on"),
+        (
+            shared,
+            "a port two routes, or a route and Caddy's own names, answer on",
+        ),
         (outside, "not a plain file beneath"),
     ] {
         let refused = caddy.apply(&asked).await;
@@ -274,6 +286,7 @@ async fn a_table_written_by_hand_that_no_configuration_could_carry_is_refused() 
         name: "*.home.example".to_owned(),
         host: "door".to_owned(),
         port: 8096,
+        lan: None,
     }];
     let _ = std::fs::write(
         directory.0.join(TABLE),

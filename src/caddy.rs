@@ -155,6 +155,9 @@ fn said(why: &Refused) -> String {
         Refused::Twice(name) => format!("{name:?} is the name of two routes"),
         Refused::Unhosted(host) => format!("{host:?} is not a DNS name or an IPv4 address"),
         Refused::Unported(port) => format!("{port} is not a port a service answers on"),
+        Refused::Shared(port) => {
+            format!("{port} is a port two routes, or a route and Caddy's own names, answer on")
+        }
     }
 }
 
