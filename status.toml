@@ -12,4 +12,6 @@
 requirement = [
   { id = "F14-R1", state = "open" },
   { id = "F14-R7", state = "open" },
+  { id = "ARCH-R520", state = "partial", evidence = ["src/caddy/config.rs", "src/caddy/config/tests.rs::a_route_answered_on_a_port_is_a_plain_http_server_of_its_own_forwarding_everything"] },
+  { id = "B1-R22", state = "partial", evidence = ["plugin.toml"] },
 ]

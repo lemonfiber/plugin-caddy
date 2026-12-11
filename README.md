@@ -23,7 +23,9 @@ the image `ghcr.io/lemonfiber/caddy-adapter`, published from every commit on
 `main` and from each tag the release train cuts. It writes the routes and
 certificates the core hands it as `caddy.json` into Caddy's configuration
 directory, which it shares and Caddy only reads, and the core restarts Caddy to
-take them up. Caddy's admin API is off.
+take them up. Caddy's admin API is off. A route the core names a `lan` port for
+is also served on that port by no name, over plain HTTP: that is how the
+household reaches a service declaring egress, which publishes no port itself.
 
 ## What is here
 

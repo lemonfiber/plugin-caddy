@@ -4,8 +4,9 @@
 //! Every value in the table comes from a `proxy.front@1` request, so from any plugin's
 //! routes. Each is refused unless it is a plain name, an address or a file name of the
 //! shapes below, and a table is refused where two routes answer on one name or a route
-//! answers on a wildcard, so no route answers for another's name, before anything is
-//! written, and what is written is JSON that serde
+//! answers on a wildcard, so no route answers for another's name, or where two routes
+//! answer on one port by no name or one answers on a port Caddy answers names on,
+//! before anything is written, and what is written is JSON that serde
 //! quotes, so no value can carry a directive, a placeholder or a block of its own. Caddy's
 //! admin API is off in every configuration written: nothing reaches its running
 //! configuration, and what it serves is what this file says once it starts.
@@ -30,6 +31,9 @@ pub const OWN: [&str; 2] = ["caddy.json", "routing.json"];
 
 /// The one server every route is a route of.
 const SERVER: &str = "lemonfiber";
+
+/// What the server answering a route on a port by no name is called, before the port.
+const LAN_SERVER: &str = "lemonfiber-lan-";
 
 /// The longest name DNS carries.
 const LONGEST_NAME: usize = 253;
@@ -58,6 +62,9 @@ pub enum Refused {
     Unhosted(String),
     /// A port that no service answers on.
     Unported(u16),
+    /// A port two routes answer on by no name, or one Caddy answers names on, which one
+    /// of them would take from the other.
+    Shared(u16),
 }
 
 /// The configuration Caddy loads to serve `table`, every value of it held to its
@@ -78,6 +85,7 @@ pub fn rendered(table: &Routing) -> Result<Value, Refused> {
         .iter()
         .map(route)
         .collect::<Result<Vec<_>, _>>()?;
+    let lan = lan_servers(table)?;
     let mut server = json!({
         "listen": [format!(":{HTTPS_PORT}")],
         "routes": routes,
@@ -99,12 +107,15 @@ pub fn rendered(table: &Routing) -> Result<Value, Refused> {
             );
         }
     }
+    let mut servers = serde_json::Map::new();
+    servers.insert(SERVER.to_owned(), server);
+    servers.extend(lan);
     apps.insert(
         "http".to_owned(),
         json!({
             "http_port": HTTP_PORT,
             "https_port": HTTPS_PORT,
-            "servers": { SERVER: server },
+            "servers": servers,
         }),
     );
     Ok(json!({
@@ -115,18 +126,50 @@ pub fn rendered(table: &Routing) -> Result<Value, Refused> {
 
 /// One route of the table, as a route of the server.
 fn route(route: &Route) -> Result<Value, Refused> {
+    let name = named(&route.name).ok_or_else(|| Refused::Unnamed(route.name.clone()))?;
+    Ok(json!({
+        "match": [{ "host": [name] }],
+        "handle": [forwarded(route)?],
+        "terminal": true,
+    }))
+}
+
+/// A server of its own for each route the table answers on a port by no name, listening
+/// on that port over plain HTTP and forwarding everything to the route's service.
+fn lan_servers(table: &Routing) -> Result<serde_json::Map<String, Value>, Refused> {
+    let mut servers = serde_json::Map::new();
+    for route in &table.routes {
+        let Some(port) = route.lan else {
+            continue;
+        };
+        if port == 0 {
+            return Err(Refused::Unported(port));
+        }
+        let name = format!("{LAN_SERVER}{port}");
+        if [HTTP_PORT, HTTPS_PORT].contains(&port) || servers.contains_key(&name) {
+            return Err(Refused::Shared(port));
+        }
+        servers.insert(
+            name,
+            json!({
+                "listen": [format!(":{port}")],
+                "automatic_https": { "disable": true },
+                "routes": [{ "handle": [forwarded(route)?], "terminal": true }],
+            }),
+        );
+    }
+    Ok(servers)
+}
+
+/// The handler forwarding to `route`'s service.
+fn forwarded(route: &Route) -> Result<Value, Refused> {
     if route.port == 0 {
         return Err(Refused::Unported(route.port));
     }
-    let name = named(&route.name).ok_or_else(|| Refused::Unnamed(route.name.clone()))?;
     let host = hosted(&route.host).ok_or_else(|| Refused::Unhosted(route.host.clone()))?;
     Ok(json!({
-        "match": [{ "host": [name] }],
-        "handle": [{
-            "handler": "reverse_proxy",
-            "upstreams": [{ "dial": format!("{host}:{}", route.port) }],
-        }],
-        "terminal": true,
+        "handler": "reverse_proxy",
+        "upstreams": [{ "dial": format!("{host}:{}", route.port) }],
     }))
 }
 
